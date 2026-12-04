@@ -19,7 +19,6 @@ package sqlite
 
 import (
 	"context"
-	"database/sql"
 	"embed"
 	"errors"
 	"fmt"
@@ -28,6 +27,7 @@ import (
 	"time"
 
 	"github.com/amorey/beehive/internal/sqlitemigrate"
+	"github.com/amorey/beehive/internal/sqlitepool"
 	_ "modernc.org/sqlite"
 )
 
@@ -105,7 +105,7 @@ func Open(path string, opts ...Option) (*sqliteStore, error) {
 	}
 	// The reader opens after the migrations, which run on the writer: one opened
 	// first would hold a schema that does not exist yet.
-	s, err := open(sqlitemigrate.OpenPool(path, 1), func() *sql.DB {
+	s, err := open(sqlitemigrate.OpenPool(path, 1), func() *sqlitepool.Pool {
 		return sqlitemigrate.OpenReadPool(path, o.readConns)
 	})
 	if err != nil {
@@ -125,8 +125,7 @@ func Open(path string, opts ...Option) (*sqliteStore, error) {
 // auto_vacuum matches OpenPool: it cannot change after the first table exists,
 // so a test database on another mode would silently skip ReclaimSpace.
 func OpenMemory() (*sqliteStore, error) {
-	// sql.Open only fails on an unregistered driver; modernc is blank-imported.
-	db, _ := sql.Open("sqlite", "file::memory:?_pragma=foreign_keys(on)&_pragma=auto_vacuum(incremental)")
+	db := sqlitepool.Open("file::memory:?_pragma=foreign_keys(on)&_pragma=auto_vacuum(incremental)")
 	db.SetMaxOpenConns(1)
 	// Never reaped: file::memory: is per-connection, so losing the connection
 	// loses the database — and with it every statement compiled on it.
@@ -145,8 +144,8 @@ func OpenMemory() (*sqliteStore, error) {
 // there is none, which aliases both statement sets to db. It runs the two
 // preparations in the only order that works: the writer's before the version
 // seed draws through it, the reader's after openRead has been called.
-func open(db *sql.DB, openRead func() *sql.DB) (*sqliteStore, error) {
-	if _, err := sqlitemigrate.Apply(context.Background(), db, migrations, "migrations"); err != nil {
+func open(db *sqlitepool.Pool, openRead func() *sqlitepool.Pool) (*sqliteStore, error) {
+	if _, err := sqlitemigrate.Apply(context.Background(), db.DB, migrations, "migrations"); err != nil {
 		db.Close()
 		// Re-typed because a caller cannot name the internal package's type.
 		var newer *sqlitemigrate.NewerSchemaError

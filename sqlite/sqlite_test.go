@@ -22,6 +22,7 @@ import (
 	"testing"
 
 	"github.com/amorey/beehive/internal/sqlitemigrate"
+	"github.com/amorey/beehive/internal/sqlitepool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -35,7 +36,7 @@ func TestOpen(t *testing.T) {
 	t.Cleanup(func() { assert.NoError(t, store.Close()) })
 
 	for _, table := range []string{"objects", "conditions", "edges", "resource_version_seq", "schema_migrations"} {
-		assert.True(t, tableExists(t, store.db, table), "table %q should exist after migration", table)
+		assert.True(t, tableExists(t, store.db.DB, table), "table %q should exist after migration", table)
 	}
 }
 
@@ -47,7 +48,7 @@ func TestOpenMemoryAppliesMigrations(t *testing.T) {
 	t.Cleanup(func() { assert.NoError(t, store.Close()) })
 
 	for _, table := range []string{"objects", "conditions", "edges", "resource_version_seq", "schema_migrations"} {
-		assert.True(t, tableExists(t, store.db, table), "table %q should exist after migration", table)
+		assert.True(t, tableExists(t, store.db.DB, table), "table %q should exist after migration", table)
 	}
 }
 
@@ -64,15 +65,14 @@ func TestOpenMemorySetsAutoVacuum(t *testing.T) {
 	assert.Equal(t, 2, mode) // 2 = INCREMENTAL
 }
 
-// TestOpenApplyError covers the error path in open() by passing a closed *sql.DB
-// to open so Apply fails and the DB is closed inside open.
+// TestOpenApplyError covers the error path in open() by passing a closed pool
+// to open so Apply fails and the pool is closed inside open.
 func TestOpenApplyError(t *testing.T) {
-	// Pass a DB that has already been closed — Apply will fail to create tables.
-	db, err := sql.Open("sqlite", "file::memory:?_pragma=foreign_keys(on)")
-	require.NoError(t, err)
+	// Pass a pool that has already been closed — Apply will fail to create tables.
+	db := sqlitepool.Open("file::memory:?_pragma=foreign_keys(on)")
 	db.Close()
 
-	_, err = open(db, nil)
+	_, err := open(db, nil)
 	require.Error(t, err)
 }
 
@@ -81,7 +81,7 @@ func TestOpenApplyError(t *testing.T) {
 func TestOpenReportsAFailedReaderPreparation(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "b.db")
 
-	_, err := open(sqlitemigrate.OpenPool(path, 1), func() *sql.DB {
+	_, err := open(sqlitemigrate.OpenPool(path, 1), func() *sqlitepool.Pool {
 		closed := sqlitemigrate.OpenReadPool(path, 1)
 		closed.Close()
 		return closed
