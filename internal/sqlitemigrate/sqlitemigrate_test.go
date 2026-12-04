@@ -193,7 +193,7 @@ func TestOpenPoolSetsAutoVacuum(t *testing.T) {
 	t.Cleanup(func() { db.Close() })
 
 	fsys := fstest.MapFS{"m/0001_init.sql": &fstest.MapFile{Data: []byte(`CREATE TABLE a(id INTEGER PRIMARY KEY)`)}}
-	_, err := Apply(context.Background(), db, fsys, "m")
+	_, err := Apply(context.Background(), db.DB, fsys, "m")
 	require.NoError(t, err)
 
 	var mode int

@@ -28,6 +28,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/amorey/beehive/internal/sqlitepool"
 	"github.com/amorey/beehive/internal/storeapi"
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
@@ -95,7 +96,7 @@ const (
 )
 
 type sqliteStore struct {
-	db *sql.DB
+	db *sqlitepool.Pool
 
 	// identity names the database: the absolute path, or a token for a memory
 	// store, whose file::memory: genuinely is a database of its own.
@@ -103,7 +104,7 @@ type sqliteStore struct {
 
 	// readDB serves reads that are not inside a transaction. Aliased to db where
 	// the database cannot be opened twice (see OpenMemory).
-	readDB *sql.DB
+	readDB *sqlitepool.Pool
 
 	// versions hands out resource versions from a reserved block.
 	versions versions
@@ -123,8 +124,9 @@ type sqliteStore struct {
 	processStart time.Time
 }
 
-// Close closes the database. Idempotent; the store owns no goroutines, so there
-// is nothing else to tear down.
+// Close closes the database and returns once every connection has closed, so the
+// file and its WAL are released. Idempotent; the store owns no goroutines, so
+// there is nothing else to tear down.
 func (s *sqliteStore) Close() error {
 	// Readers first: they hold snapshots the writer's checkpoint waits on. The
 	// writer closes whatever happened above it, so a failed reader cannot leak it.
@@ -581,7 +583,7 @@ func (s *sqliteStore) Within(ctx context.Context, fn func(ctx context.Context) e
 	}
 
 	s.txCount.Add(1)
-	return s.runTx(ctx, s.db, nil, fn, func(ctx context.Context, st *txState) {
+	return s.runTx(ctx, s.db.DB, nil, fn, func(ctx context.Context, st *txState) {
 		// Both before the hooks. Publishing after them lets the waker's dependent
 		// sample the cursor below its target's version; refilling after them puts
 		// the draw behind whatever transaction a hook has opened on the connection
@@ -673,7 +675,7 @@ func (s *sqliteStore) withinRead(ctx context.Context, fn func(ctx context.Contex
 	}
 	// No settle: a read draws no version, and the refill would be a write on the
 	// connection this call exists to stay off.
-	return s.runTx(ctx, s.readDB, &sql.TxOptions{ReadOnly: true}, fn, nil)
+	return s.runTx(ctx, s.readDB.DB, &sql.TxOptions{ReadOnly: true}, fn, nil)
 }
 
 // AfterCommit defers fn to the outermost transaction's commit. Outside a

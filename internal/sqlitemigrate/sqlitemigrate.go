@@ -29,7 +29,7 @@ import (
 	"strings"
 	"time"
 
-	_ "modernc.org/sqlite"
+	"github.com/amorey/beehive/internal/sqlitepool"
 )
 
 // OpenPool opens the writer pool at path with Beehive's PRAGMAs baked into the
@@ -40,7 +40,7 @@ import (
 //
 // Not for readers: use OpenReadPool, which refuses writes and can begin a
 // transaction. See docs/adr/2026-07-29-auto-vacuum-incremental.md.
-func OpenPool(path string, maxConns int) *sql.DB {
+func OpenPool(path string, maxConns int) *sqlitepool.Pool {
 	// auto_vacuum MUST be set on the DSN, never in a migration: SQLite ignores
 	// the pragma on a non-empty database and inside a transaction, both of
 	// which a migration is. On an existing NONE database it is a silent no-op.
@@ -51,8 +51,7 @@ func OpenPool(path string, maxConns int) *sql.DB {
 		"&_pragma=foreign_keys(on)" +
 		"&_pragma=auto_vacuum(incremental)" +
 		"&_txlock=immediate"
-	// sql.Open only fails on an unregistered driver; modernc is blank-imported.
-	db, _ := sql.Open("sqlite", dsn)
+	db := sqlitepool.Open(dsn)
 	db.SetMaxOpenConns(maxConns)
 	// Idle writers are kept, not reaped: reopening a connection drops every
 	// statement compiled on it, and a quiet beehive would pay every parse again
@@ -72,14 +71,13 @@ func OpenPool(path string, maxConns int) *sql.DB {
 // on this pool.
 //
 // No migrations run here: Apply targets the writer, before this pool opens.
-func OpenReadPool(path string, maxConns int) *sql.DB {
+func OpenReadPool(path string, maxConns int) *sqlitepool.Pool {
 	// No journal_mode or foreign_keys: the writer owns the journal, and foreign
 	// keys are enforced on write.
 	dsn := "file:" + path +
 		"?_pragma=busy_timeout(5000)" +
 		"&_pragma=query_only(true)"
-	// sql.Open only fails on an unregistered driver; modernc is blank-imported.
-	db, _ := sql.Open("sqlite", dsn)
+	db := sqlitepool.Open(dsn)
 	db.SetMaxOpenConns(maxConns)
 	// Idle readers are kept, not reaped: database/sql keeps two by default, which
 	// would have a quiet beehive drop reader connections between ticks and reopen
