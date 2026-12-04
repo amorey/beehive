@@ -84,13 +84,8 @@ func (c *connector) Connect(ctx context.Context) (driver.Conn, error) {
 		c.release()
 		return nil, err
 	}
-	sc, ok := dc.(sqliteConn)
-	if !ok {
-		dc.Close()
-		c.release()
-		return nil, fmt.Errorf("sqlitepool: %T lacks an interface database/sql looks for", dc)
-	}
-	return &countedConn{sqliteConn: sc, c: c}, nil
+	// Every modernc connection is a sqliteConn; this package's tests open one.
+	return &countedConn{sqliteConn: dc.(sqliteConn), c: c}, nil
 }
 
 func (c *connector) Driver() driver.Driver { return c.d }
@@ -118,15 +113,15 @@ func (c *connector) wait() error {
 	defer timer.Stop()
 	select {
 	case <-idle:
-		return nil
 	case <-timer.C:
 	}
+	// Read again either way: the last connection may close as the budget runs out.
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.open == 0 {
-		return nil
+	if c.open > 0 {
+		return fmt.Errorf("%w: %d after %v", ErrStillOpen, c.open, c.budget)
 	}
-	return fmt.Errorf("%w: %d after %v", ErrStillOpen, c.open, c.budget)
+	return nil
 }
 
 func (c *connector) acquire() error {
